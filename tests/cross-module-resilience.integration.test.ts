@@ -339,4 +339,91 @@ describe('Resiliencia transversal entre módulos (códigos repetidos, fechas his
     expect(badTransfer.status).toBe(400);
     expect(await badTransfer.text()).toContain(today);
   }, 90000);
+
+  it('programa automáticamente protocolo de gestantes (+15 desparasitación, +30 vacuna, +45 vitamina) al confirmar preñez, además de nacidos y generales', async () => {
+    const sow = await (await createAnimal({
+      code: 'GEST-01', animalType: 'cerda', sex: 'hembra', breed: 'Landrace',
+      birthDate: '2024-06-01', entryDate: today, entryStageCode: 'gestacion', barnId: 1,
+    })).json() as { animal: { id: number } };
+    const piglet = await (await createAnimal({
+      code: 'LEC-01', animalType: 'lechon', sex: 'macho', breed: 'Duroc',
+      birthDate: today, entryDate: today, entryStageCode: 'preinicio', barnId: 1,
+    })).json() as { animal: { id: number } };
+
+    // 1. Crear reglas automáticas para Gestantes (cerda_gestante + pregnancy_confirmed), Nacidos (lechon + birth) y Generales (general + semiannual)
+    for (const rule of [
+      { vaccineName: 'Desparasitación gestantes', protocolType: 'deworming', targetCategory: 'cerda_gestante', baseEvent: 'pregnancy_confirmed', offsetDays: 15, reason: 'Protocolo gestantes' },
+      { vaccineName: 'Vacuna Parvo-Lepto', protocolType: 'vaccine', targetCategory: 'cerda_gestante', baseEvent: 'pregnancy_confirmed', offsetDays: 30, reason: 'Protocolo gestantes' },
+      { vaccineName: 'Vitaminas AD3E', protocolType: 'vitamin', targetCategory: 'cerda_gestante', baseEvent: 'pregnancy_confirmed', offsetDays: 45, reason: 'Protocolo gestantes' },
+      { vaccineName: 'Hierro dextrano', protocolType: 'vitamin', targetCategory: 'lechon', baseEvent: 'birth', offsetDays: 3, reason: 'Protocolo nacidos' },
+      { vaccineName: 'Peste Porcina General', protocolType: 'vaccine', targetCategory: 'general', baseEvent: 'semiannual', offsetDays: 0, recurrenceDays: 180, referenceDate: today, reason: 'Protocolo general del hato' },
+    ]) {
+      const res = await req('/api/vaccines/rules', { ...rule, operationKey: crypto.randomUUID() }, '1');
+      expect(res.status, await res.clone().text()).toBe(201);
+    }
+
+    // 2. Registrar servicio histórico y confirmar preñez hoy
+    const cycleRes = await req('/api/reproduction/cycles', {
+      femaleCode: `id:${sow.animal.id}`,
+      serviceDate: '2026-11-07',
+      serviceType: 'inseminacion_artificial',
+      materialSource: 'external',
+      externalSource: 'Dosis externa',
+      operationKey: crypto.randomUUID(),
+    }, '1');
+    expect(cycleRes.status, await cycleRes.clone().text()).toBe(201);
+    const { createdCycleId } = await cycleRes.json() as { createdCycleId: string };
+
+    const confirmRes = await req(`/api/reproduction/cycles/${createdCycleId}/events`, {
+      eventType: 'pregnancy_confirmed',
+      eventDate: today,
+      operationKey: crypto.randomUUID(),
+    }, '1');
+    expect(confirmRes.status, await confirmRes.clone().text()).toBe(201);
+    const confirmBody = await confirmRes.json() as { scheduledSanitaryCount?: number };
+    expect(confirmBody.scheduledSanitaryCount).toBe(3);
+
+    // 3. Verificar fechas calculadas (+15, +30, +45 días) y tipos de protocolo
+    const addDaysIso = (base: string, days: number) => {
+      const d = new Date(`${base}T00:00:00.000Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    };
+    const schedData = await (await req('/api/vaccines/schedules', undefined, '1')).json() as {
+      schedules: { id: number; animalCode: string; vaccineName: string; protocolType: string; scheduledDate: string; sourceEventType: string }[];
+    };
+    const deworming = schedData.schedules.find(s => s.animalCode === 'GEST-01' && s.vaccineName === 'Desparasitación gestantes');
+    const parvo = schedData.schedules.find(s => s.animalCode === 'GEST-01' && s.vaccineName === 'Vacuna Parvo-Lepto');
+    const vit = schedData.schedules.find(s => s.animalCode === 'GEST-01' && s.vaccineName === 'Vitaminas AD3E');
+    const iron = schedData.schedules.find(s => s.animalCode === 'LEC-01' && s.vaccineName === 'Hierro dextrano');
+    const generalSow = schedData.schedules.find(s => s.animalCode === 'GEST-01' && s.vaccineName === 'Peste Porcina General');
+    const generalPiglet = schedData.schedules.find(s => s.animalCode === 'LEC-01' && s.vaccineName === 'Peste Porcina General');
+
+    expect(deworming).toMatchObject({ protocolType: 'deworming', scheduledDate: addDaysIso(today, 15), sourceEventType: 'pregnancy_confirmed' });
+    expect(parvo).toMatchObject({ protocolType: 'vaccine', scheduledDate: addDaysIso(today, 30), sourceEventType: 'pregnancy_confirmed' });
+    expect(vit).toMatchObject({ protocolType: 'vitamin', scheduledDate: addDaysIso(today, 45), sourceEventType: 'pregnancy_confirmed' });
+    expect(iron).toMatchObject({ protocolType: 'vitamin', scheduledDate: addDaysIso(today, 3), sourceEventType: 'birth' });
+    expect(generalSow).toBeDefined();
+    expect(generalPiglet).toBeDefined();
+
+    // 4. Alertas reflejan el prefijo correcto (Desparasitación / Vitamina / Vacuna)
+    const alertsData = await (await req('/api/alerts', undefined, '1')).json() as { alerts: { title: string }[] };
+    expect(alertsData.alerts.some(a => a.title.startsWith('Desparasitación Desparasitación gestantes'))).toBe(true);
+    expect(alertsData.alerts.some(a => a.title.startsWith('Vitamina Vitaminas AD3E'))).toBe(true);
+
+    // 5. Aplicar la desparasitación programada y confirmar que queda en historial clínico como deworming
+    const applyRes = await req(`/api/vaccines/schedules/${deworming!.id}/apply`, {
+      appliedDate: today,
+      dosage: 2,
+      dosageUnit: 'ml',
+      reason: 'Aplicación de protocolo gestantes',
+      operationKey: crypto.randomUUID(),
+    }, '1');
+    expect(applyRes.status, await applyRes.clone().text()).toBe(201);
+    const historyData = await (await req('/api/health/events?animalCode=GEST-01', undefined, '1')).json() as {
+      events: { eventType: string; product: string }[];
+    };
+    expect(historyData.events).toContainEqual(expect.objectContaining({ eventType: 'deworming', product: 'Desparasitación gestantes' }));
+    expect(piglet.animal.id).toBeGreaterThan(0);
+  }, 90000);
 });

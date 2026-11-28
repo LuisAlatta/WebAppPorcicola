@@ -741,16 +741,16 @@ const worker = {
         if (path === '/api/reproduction/cycles' && request.method === 'POST') {
           const body = await request.json() as Parameters<typeof createReproductionCycle>[2];
           const result = await createReproductionCycle(env.DB, session.user.id, body, scope);
-          if(body.femaleCode)await generateAnimalVaccineSchedules(env.DB,String(body.femaleCode),session.user.id,scope);
+          const scheduled=body.femaleCode?await generateAnimalVaccineSchedules(env.DB,String(body.femaleCode),session.user.id,scope):{created:0};
           await reconcileAlerts(env.DB);
-          return Response.json({ ok: true, ...result }, { status: result.replayed ? 200 : 201 });
+          return Response.json({ ok: true, ...result, scheduledSanitaryCount: scheduled.created }, { status: result.replayed ? 200 : 201 });
         }
         if (path === '/api/reproduction/antecedents' && request.method === 'POST') {
           const body = await request.json() as Parameters<typeof createPregnantAntecedent>[2];
           const result = await createPregnantAntecedent(env.DB, session.user.id, body, scope);
-          if(body.femaleCode)await generateAnimalVaccineSchedules(env.DB,String(body.femaleCode),session.user.id,scope);
+          const scheduled=body.femaleCode?await generateAnimalVaccineSchedules(env.DB,String(body.femaleCode),session.user.id,scope):{created:0};
           await reconcileAlerts(env.DB);
-          return Response.json({ ok: true, ...result }, { status: result.replayed ? 200 : 201 });
+          return Response.json({ ok: true, ...result, scheduledSanitaryCount: scheduled.created }, { status: result.replayed ? 200 : 201 });
         }
         const parts = path.split('/').filter(Boolean);
         const cycleId = parts[3] ? decodeURIComponent(parts[3]) : '';
@@ -795,16 +795,16 @@ const worker = {
         if (cycleId && parts.length === 5 && parts[4] === 'services' && request.method === 'POST') {
           const body = await request.json() as Parameters<typeof addReproductionService>[3];
           const result = await addReproductionService(env.DB, session.user.id, cycleId, body, scope);
-          const female=await env.DB.prepare('SELECT a.id FROM reproduction_cycles c JOIN animals a ON a.id=c.female_animal_id WHERE c.id=?').bind(cycleId).first<{id:number}>();if(female)await generateAnimalVaccineSchedules(env.DB,`id:${female.id}`,session.user.id,scope);
+          const female=await env.DB.prepare('SELECT a.id FROM reproduction_cycles c JOIN animals a ON a.id=c.female_animal_id WHERE c.id=?').bind(cycleId).first<{id:number}>();const scheduled=female?await generateAnimalVaccineSchedules(env.DB,`id:${female.id}`,session.user.id,scope):{created:0};
           await reconcileAlerts(env.DB);
-          return Response.json({ ok: true, ...result }, { status: result.replayed ? 200 : 201 });
+          return Response.json({ ok: true, ...result, scheduledSanitaryCount: scheduled.created }, { status: result.replayed ? 200 : 201 });
         }
         if (cycleId && parts.length === 5 && parts[4] === 'events' && request.method === 'POST') {
           const body = await request.json() as Parameters<typeof recordReproductionEvent>[3];
           const result = await recordReproductionEvent(env.DB, session.user.id, cycleId, body, scope);
-          const female=await env.DB.prepare('SELECT a.id FROM reproduction_cycles c JOIN animals a ON a.id=c.female_animal_id WHERE c.id=?').bind(cycleId).first<{id:number}>();if(female)await generateAnimalVaccineSchedules(env.DB,`id:${female.id}`,session.user.id,scope);
+          const female=await env.DB.prepare('SELECT a.id FROM reproduction_cycles c JOIN animals a ON a.id=c.female_animal_id WHERE c.id=?').bind(cycleId).first<{id:number}>();const scheduled=female?await generateAnimalVaccineSchedules(env.DB,`id:${female.id}`,session.user.id,scope):{created:0};
           await reconcileAlerts(env.DB);
-          return Response.json({ ok: true, ...result }, { status: result.replayed ? 200 : 201 });
+          return Response.json({ ok: true, ...result, scheduledSanitaryCount: scheduled.created }, { status: result.replayed ? 200 : 201 });
         }
         return Response.json({ error: 'Ruta de reproducción no encontrada' }, { status: 404 });
       } catch (err) {

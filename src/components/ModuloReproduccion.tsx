@@ -445,7 +445,7 @@ export function ModuloReproduccion({ perfil }: { perfil: Perfil }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventType, eventDate, physiologicalStatus, reason, operationKey: opKey }),
       });
-      const body = (await res.json()) as { error?: string; cycle?: Cycle };
+      const body = (await res.json()) as { error?: string; cycle?: Cycle; scheduledSanitaryCount?: number };
       if (!res.ok) {
         setError(body.error ?? 'No se pudo registrar el evento.');
         return;
@@ -458,7 +458,13 @@ export function ModuloReproduccion({ perfil }: { perfil: Perfil }) {
         setCycles(previous => previous.map(item => item.id === updated.id ? updated : item)
           .filter(item => status !== 'pending' || (item.cycleStatus === 'open' && ['possible_pregnancy', 'gestation'].includes(item.reproductiveStatus))));
       }
-      setSavedMessage(eventType === 'pregnancy_confirmed' ? 'Preñez confirmada. La repetición de celo queda como referencia histórica.' : 'Evento reproductivo guardado.');
+      setSavedMessage(
+        eventType === 'pregnancy_confirmed'
+          ? body.scheduledSanitaryCount && body.scheduledSanitaryCount > 0
+            ? `Preñez confirmada. Se programaron automáticamente ${body.scheduledSanitaryCount} aplicaciones en el Plan Sanitario.`
+            : 'Preñez confirmada. La repetición de celo queda como referencia histórica.'
+          : 'Evento reproductivo guardado.'
+      );
     } catch {
       setError('No se pudo confirmar el evento.');
     } finally {

@@ -1,5 +1,5 @@
 import { AnimalPicker } from './AnimalPicker';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { farmToday, newOperationKey, fetchOperation } from '../utils/operations';
 import { errorMessage } from '../utils/format';
 import { ModalDialog } from './ModalDialog';
@@ -34,6 +34,7 @@ interface Rule {
   ruleKey: string;
   version: number;
   vaccineName: string;
+  protocolType?: string;
   targetCategory: string;
   baseEvent: string;
   offsetDays: number;
@@ -49,7 +50,10 @@ interface Schedule {
   animalCode: string;
   animalType: string;
   targetCategory: string;
+  sourceEventType?: string;
+  sourceDate?: string;
   vaccineName: string;
+  protocolType?: string;
   scheduledDate: string;
   status: string;
   isManual: boolean;
@@ -63,19 +67,41 @@ interface Schedule {
   applicationObservations: string | null;
 }
 
+const protocolTypeLabels: Record<string, string> = {
+  vaccine: 'Vacuna',
+  deworming: 'Desparasitación',
+  vitamin: 'Vitamina / Suplemento',
+  treatment: 'Tratamiento preventivo',
+};
+
 const categoryLabels: Record<string, string> = {
+  cerda_gestante: 'Gestantes (todas las cerdas)',
+  lechon: 'Nacidos / Lechones',
+  general: 'Generales (todo el hato)',
+  verraco: 'Verracos / Machos',
   cerda_primeriza: 'Cerda primeriza',
   cerda_multipara: 'Cerda multípara',
-  verraco: 'Verraco',
-  lechon: 'Lechón',
   reemplazo: 'Reemplazo',
 };
 
 const baseLabels: Record<string, string> = {
+  pregnancy_confirmed: 'Confirmación de preñez (días después)',
+  service: 'Inseminación / Servicio (días después)',
+  farrowing: 'Parto (antes o después)',
+  birth: 'Nacimiento del lechón (días después)',
+  age: 'Edad del animal (días)',
+  semiannual: 'Fecha de referencia recurrente',
+};
+
+const sourceLabels: Record<string, string> = {
+  pregnancy_confirmed: 'Confirmación preñez',
+  service: 'Servicio / IA',
+  expected_farrowing: 'Parto probable',
+  farrowing: 'Parto real',
   birth: 'Nacimiento',
   age: 'Edad',
-  farrowing: 'Parto (antes o después)',
-  semiannual: 'Fecha de referencia recurrente',
+  semiannual: 'Recurrente',
+  manual: 'Manual',
 };
 
 export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
@@ -102,18 +128,20 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [form, setForm] = useState({
     vaccineName: '',
-    targetCategory: 'reemplazo',
-    baseEvent: 'birth',
-    offsetDays: '0',
+    protocolType: 'vaccine',
+    targetCategory: 'cerda_gestante',
+    baseEvent: 'pregnancy_confirmed',
+    offsetDays: '15',
     targetAgeDays: '60',
     recurrenceDays: '180',
     referenceDate: '',
     isActive: true,
-    reason: '',
+    reason: 'Protocolo sanitario de granja',
   });
   const [manual, setManual] = useState({
     animalCode: '',
     vaccineName: '',
+    protocolType: 'vaccine',
     scheduledDate: farmToday(),
     reason: '',
   });
@@ -146,6 +174,13 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const formErrorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (error && !applyTarget && !annulTarget && !scheduleTarget && !deactivateTarget) {
+      formErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [error, applyTarget, annulTarget, scheduleTarget, deactivateTarget]);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ status: filter.status });
@@ -333,9 +368,9 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
       {/* Encabezado */}
       <div className="card-header">
         <div>
-          <h2>Plan de Vacunación Porcina</h2>
+          <h2>Plan Sanitario y Vacunación</h2>
           <p className="text-xs text-muted mt-0.5">
-            Reglas sanitarias versionadas, agenda preventiva por animal y registro de dosis aplicadas.
+            Reglas automáticas para gestantes (por días de preñez o servicio), nacidos y generales; agenda preventiva y registro de aplicaciones.
           </p>
         </div>
         <button
@@ -481,7 +516,7 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
             <DataCard key={row.id} state={row.status === 'pending' ? 'active' : row.status === 'applied' ? 'active' : 'inactive'}>
               <DataCardHead
                 title={row.vaccineName}
-                subtitle={<span className="font-mono">{row.animalCode} · {categoryLabels[row.targetCategory] ?? row.targetCategory}</span>}
+                subtitle={<span className="font-mono">{row.animalCode} · {protocolTypeLabels[row.protocolType ?? 'vaccine'] ?? 'Vacuna'} · {categoryLabels[row.targetCategory] ?? row.targetCategory}</span>}
                 badge={
                   <StatusBadge tone={row.status === 'pending' ? 'warning' : row.status === 'applied' ? 'success' : 'outline'}>
                     <span className="status-dot"></span>
@@ -493,7 +528,7 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                 { label: 'Fecha programada', value: row.scheduledDate, className: 'font-mono tabular-nums' },
                 { label: 'Aplicada', value: row.appliedDate ?? 'Sin aplicar', className: 'font-mono tabular-nums' },
                 { label: 'Galpón', value: row.barnName },
-                { label: 'Origen', value: row.isManual ? 'Manual' : 'Regla automática' },
+                { label: 'Base / Origen', value: row.isManual ? 'Manual' : `${sourceLabels[row.sourceEventType ?? ''] ?? 'Regla automática'}${row.sourceDate ? ` (${row.sourceDate})` : ''}` },
               ]} />
                 {row.status === 'pending' && canWrite && (
                   <DataCardActions>
@@ -590,25 +625,38 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
           }}
         >
           <div className="card-header-clean">
-            <span className="section-title text-sm">Programación manual de vacuna</span>
+            <span className="section-title text-sm">Programación manual puntual</span>
           </div>
 
           <div className="grid-2">
             <FormField>
-              <AnimalPicker label="Animal" searchLabel="Buscar animal para vacuna" activeOnly preferIdRef required value={manual.animalCode ? [manual.animalCode] : []} onChange={values => setManual({ ...manual, animalCode: values[0] ?? '' })} />
+              <AnimalPicker label="Animal" searchLabel="Buscar animal para programar" activeOnly preferIdRef required value={manual.animalCode ? [manual.animalCode] : []} onChange={values => setManual({ ...manual, animalCode: values[0] ?? '' })} />
             </FormField>
 
-            <FormField label="Nombre de la vacuna" labelClassName="text-xs">
-              <input
-                required
-                className="form-input"
-                value={manual.vaccineName}
-                onChange={(e) => setManual({ ...manual, vaccineName: e.target.value })}
-              />
+            <FormField label="Tipo de aplicación" labelClassName="text-xs">
+              <select
+                className="form-select"
+                value={manual.protocolType}
+                onChange={(e) => setManual({ ...manual, protocolType: e.target.value })}
+              >
+                {Object.entries(protocolTypeLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
             </FormField>
           </div>
 
           <div className="grid-2">
+            <FormField label="Nombre de la vacuna / producto" labelClassName="text-xs">
+              <input
+                required
+                className="form-input"
+                placeholder="ej. Parvovirus, Desparasitación, Vitaminas"
+                value={manual.vaccineName}
+                onChange={(e) => setManual({ ...manual, vaccineName: e.target.value })}
+              />
+            </FormField>
+
             <FormField label="Fecha programada" labelClassName="text-xs">
               <input
                 required
@@ -618,16 +666,16 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                 onChange={(e) => setManual({ ...manual, scheduledDate: e.target.value })}
               />
             </FormField>
-
-            <FormField label="Motivo" labelClassName="text-xs">
-              <input
-                required
-                className="form-input"
-                value={manual.reason}
-                onChange={(e) => setManual({ ...manual, reason: e.target.value })}
-              />
-            </FormField>
           </div>
+
+          <FormField label="Motivo" labelClassName="text-xs">
+            <input
+              required
+              className="form-input"
+              value={manual.reason}
+              onChange={(e) => setManual({ ...manual, reason: e.target.value })}
+            />
+          </FormField>
 
           <div className="form-actions">
             <button
@@ -659,7 +707,7 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                   <DataCard key={rule.id} state={rule.isActive ? 'active' : 'inactive'}>
                     <DataCardHead
                       title={rule.vaccineName}
-                      subtitle={<>{categoryLabels[rule.targetCategory] ?? rule.targetCategory} · {baseLabels[rule.baseEvent] ?? rule.baseEvent}</>}
+                      subtitle={<>{protocolTypeLabels[rule.protocolType ?? 'vaccine'] ?? 'Vacuna'} · {categoryLabels[rule.targetCategory] ?? rule.targetCategory} · {baseLabels[rule.baseEvent] ?? rule.baseEvent}</>}
                       badge={
                         <StatusBadge tone={rule.isActive ? 'success' : 'outline'}>
                           <span className="status-dot"></span>
@@ -682,6 +730,7 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                             setEditKey(rule.ruleKey);
                             setForm({
                               vaccineName: rule.vaccineName,
+                              protocolType: rule.protocolType ?? 'vaccine',
                               targetCategory: rule.targetCategory,
                               baseEvent: rule.baseEvent,
                               offsetDays: String(rule.offsetDays),
@@ -731,22 +780,39 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
           >
             <div className="card-header-clean">
               <span className="section-title text-sm">
-                {editKey ? 'Editar regla de vacunación' : 'Nueva regla de vacunación'}
+                {editKey ? 'Editar regla automática del plan sanitario' : 'Nueva regla automática (Gestantes, Nacidos o Generales)'}
               </span>
             </div>
 
             <div className="grid-2">
-              <FormField label="Nombre de la vacuna" labelClassName="text-xs">
+              <FormField label="Tipo de aplicación" labelClassName="text-xs">
+                <select
+                  className="form-select"
+                  value={form.protocolType}
+                  onChange={(e) => setForm({ ...form, protocolType: e.target.value })}
+                >
+                  {Object.entries(protocolTypeLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+
+              <FormField label="Nombre de la vacuna / producto" labelClassName="text-xs">
                 <input
                   required
                   maxLength={120}
                   className="form-input"
+                  placeholder="ej. Desparasitación gestantes, Parvovirus, Vitaminas"
                   value={form.vaccineName}
                   onChange={(e) => setForm({ ...form, vaccineName: e.target.value })}
                 />
               </FormField>
+            </div>
 
-              <FormField label="Categoría objetivo" labelClassName="text-xs">
+            <div className="grid-2">
+              <FormField label="Grupo / Categoría objetivo" labelClassName="text-xs">
                 <select
                   className="form-select"
                   value={form.targetCategory}
@@ -759,10 +825,8 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                   ))}
                 </select>
               </FormField>
-            </div>
 
-            <div className="grid-2">
-              <FormField label="Evento base" labelClassName="text-xs">
+              <FormField label="Cuándo se programa automáticamente" labelClassName="text-xs">
                 <select
                   className="form-select"
                   value={form.baseEvent}
@@ -775,13 +839,20 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                   ))}
                 </select>
               </FormField>
+            </div>
 
+            <div className="grid-2">
               <FormField
                 label={
-                  <>
-                    Ajuste en días
-                    {form.baseEvent === 'farrowing' ? ' (negativo: antes del parto probable)' : ''}
-                  </>
+                  form.baseEvent === 'pregnancy_confirmed'
+                    ? 'Días después de confirmar preñez (ej. 15, 30, 45)'
+                    : form.baseEvent === 'service'
+                    ? 'Días después del servicio / inseminación'
+                    : form.baseEvent === 'farrowing'
+                    ? 'Ajuste en días (negativo: antes del parto probable)'
+                    : form.baseEvent === 'birth'
+                    ? 'Días después del nacimiento (ej. 3, 21)'
+                    : 'Ajuste en días'
                 }
                 labelClassName="text-xs"
               >
@@ -792,7 +863,33 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
                   onChange={(e) => setForm({ ...form, offsetDays: e.target.value })}
                 />
               </FormField>
+
+              <FormField label="Motivo" labelClassName="text-xs">
+                <input
+                  required
+                  className="form-input"
+                  value={form.reason}
+                  onChange={(e) => setForm({ ...form, reason: e.target.value })}
+                />
+              </FormField>
             </div>
+
+            <p className="text-xs text-muted card-subtle p-2.5 rounded m-0">
+              <strong>Cálculo automático:</strong>{' '}
+              {form.baseEvent === 'pregnancy_confirmed'
+                ? `Al confirmar la preñez de cualquier cerda elegible, el sistema programará "${form.vaccineName || (protocolTypeLabels[form.protocolType] ?? 'esta aplicación')}" automáticamente ${Number(form.offsetDays || 0)} días después.`
+                : form.baseEvent === 'service'
+                ? `Al registrar un servicio/inseminación, se programará automáticamente ${Number(form.offsetDays || 0)} días después de la fecha del servicio.`
+                : form.baseEvent === 'farrowing'
+                ? Number(form.offsetDays || 0) < 0
+                  ? `Se programará automáticamente ${Math.abs(Number(form.offsetDays || 0))} días antes de la fecha probable de parto.`
+                  : `Se programará automáticamente ${Number(form.offsetDays || 0)} días después del parto.`
+                : form.baseEvent === 'birth'
+                ? `Se programará automáticamente ${Number(form.offsetDays || 0)} días después de la fecha de nacimiento.`
+                : form.baseEvent === 'age'
+                ? `Se programará automáticamente cuando el animal cumpla ${Number(form.targetAgeDays || 0) + Number(form.offsetDays || 0)} días de edad.`
+                : `Se programará automáticamente cada ${Number(form.recurrenceDays || 180)} días a partir de la fecha de referencia.`}
+            </p>
 
             {form.baseEvent === 'age' && (
               <FormField label="Edad objetivo en días" labelClassName="text-xs">
@@ -831,14 +928,11 @@ export function ModuloVacunas({ perfil }: { perfil: Perfil }) {
               </div>
             )}
 
-            <FormField label="Motivo" labelClassName="text-xs">
-              <input
-                required
-                className="form-input"
-                value={form.reason}
-                onChange={(e) => setForm({ ...form, reason: e.target.value })}
-              />
-            </FormField>
+            {error && !applyTarget && !annulTarget && !scheduleTarget && !deactivateTarget && (
+              <div ref={formErrorRef} role="alert">
+                <InlineAlert tone="error" onDismiss={() => setError('')}>{error}</InlineAlert>
+              </div>
+            )}
 
             <FormField>
               <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">

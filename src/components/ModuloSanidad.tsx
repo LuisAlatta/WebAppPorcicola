@@ -298,7 +298,7 @@ export function ModuloSanidad({ perfil }: { perfil: Perfil }) {
         columns={2}
         tabs={[
           { id: 'retiros', label: 'Retiros y Pendientes', icon: <IconShield size={14} />, count: alerts.length },
-          { id: 'vacunacion', label: 'Plan de Vacunación', icon: <IconCalendar size={14} /> },
+          { id: 'vacunacion', label: 'Plan Sanitario y Vacunas', icon: <IconCalendar size={14} /> },
           ...(canWrite
             ? [{ id: 'registro', label: editing ? 'Editar actuación' : 'Registrar tratamiento', icon: <IconPlus size={14} /> }]
             : []),
@@ -445,24 +445,25 @@ export function ModuloSanidad({ perfil }: { perfil: Perfil }) {
               </FormField>
             </div>
 
-            <p className="text-xs text-muted">
-              Para vacunas utilice{' '}
-              <button type="button" className="barn-assoc-link text-primary font-semibold" onClick={() => setSection('vacunacion')}>
-                Vacunación y calendario
-              </button>
-              .{' '}
-              {perfil === 'veterinario' ? (
-                'Para registrar una muerte, solicite al responsable o administrador que registre la salida desde la ficha del animal.'
-              ) : (
-                <>
-                  Para bajas utilice la ficha del animal:{' '}
-                  <a href="/animales" className="text-primary font-semibold underline" onClick={(event) => { event.preventDefault(); window.dispatchEvent(new CustomEvent('porcicola:navigate', { detail: { path: '/animales' } })); }}>
-                    Registrar una muerte
+            <div className="card-subtle p-3 rounded border border-border flex flex-col gap-2">
+              <p className="text-xs text-body m-0">
+                <strong>¿Buscas programar automáticamente vacunas, desparasitaciones o vitaminas?</strong>{' '}
+                Este formulario es solo para registrar una aplicación puntual hecha en una fecha fija. Para crear reglas automáticas por días desde confirmación de preñez, servicio, nacimiento o generales, usa el <strong>Plan Sanitario y Vacunas</strong>.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setSection('vacunacion')}>
+                  <span className="inline-flex items-center justify-center gap-2 leading-none">
+                    <IconCalendar size={14} />
+                    <span>Ir a Plan Sanitario automático</span>
+                  </span>
+                </button>
+                {perfil !== 'veterinario' && (
+                  <a href="/animales" className="text-xs text-primary font-semibold underline" onClick={(event) => { event.preventDefault(); window.dispatchEvent(new CustomEvent('porcicola:navigate', { detail: { path: '/animales' } })); }}>
+                    Registrar una muerte (desde ficha del animal)
                   </a>
-                  .
-                </>
-              )}
-            </p>
+                )}
+              </div>
+            </div>
 
             {editing ? (
               <p className="text-xs text-muted card-subtle p-2.5 rounded">

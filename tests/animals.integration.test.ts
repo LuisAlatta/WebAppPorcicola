@@ -154,6 +154,7 @@ describe('Fichas individuales de animales · T09 (ANI-01..ANI-08, INV-04)', () =
       '0024_litter_discard.sql',
       '0025_same_day_locations.sql',
       '0026_litter_identified_adoptions.sql',
+      '0031_sanitary_plan_protocols.sql',
     ];
 
     for (const file of migrationFiles) {
