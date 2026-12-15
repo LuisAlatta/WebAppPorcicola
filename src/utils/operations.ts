@@ -30,9 +30,14 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Reenvía el mismo intento sin duplicarlo cuando se perdió la respuesta. No guarda borradores. */
+let offlineQueueReady = false;
+export function setOfflineQueueReady(ready: boolean): void {
+  offlineQueueReady = ready;
+}
+
+/** Reenvía el mismo intento sin duplicarlo cuando se perdió la respuesta. En modo PWA offline encola el intento con su misma clave. */
 export async function fetchOperation(path: string, init: RequestInit): Promise<Response> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (!offlineQueueReady && typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('Sin conexión. Este intento no se envió. Conserva el formulario y reintenta al recuperar la red.');
   }
   if (typeof init.body !== 'string') throw new Error('La operación requiere un cuerpo JSON');

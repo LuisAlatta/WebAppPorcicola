@@ -19,9 +19,11 @@ export default defineConfig(() => {
         const fixedPaths = ['/offline.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
         const template = readFileSync(new URL('./pwa/service-worker.template.txt', import.meta.url), 'utf8');
         const hash = createHash('sha256').update(files.join('\n')).update(template);
+        const indexAsset = bundle['index.html'];
+        if (indexAsset && 'source' in indexAsset) hash.update(String(indexAsset.source));
         for(const path of fixedPaths)hash.update(readFileSync(new URL(`./public${path}`,import.meta.url)));
         const version = hash.digest('hex').slice(0,16);
-        const paths = [...files.map(name => `/${name}`), ...fixedPaths];
+        const paths = ['/', ...files.map(name => `/${name}`), ...fixedPaths];
         const source = template.replace('__VERSION__', version).replace('__ASSETS__', JSON.stringify(paths));
         this.emitFile({type:'asset',fileName:'sw.js',source});
       },

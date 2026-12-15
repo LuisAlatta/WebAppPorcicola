@@ -764,8 +764,19 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
       const body = await res.json() as {
         error?: string;
         replayed?: boolean;
+        queued?: boolean;
         animal?: AnimalDetail;
       };
+      if (res.ok && body.queued) {
+        setSavedNotice(`Ficha ${editingCode ?? form.code.trim()} guardada en este dispositivo. Se sincronizará automáticamente al recuperar señal.`);
+        setOperationKey(newOperationKey('ani'));
+        setEditingCode(null);
+        setEditingRequestKey(null);
+        setForm((prev) => ({ ...emptyForm(), barnId: prev.barnId, entryStageCode: prev.entryStageCode }));
+        setAnimalModalOpen(false);
+        setSection('padron');
+        return;
+      }
       if (!res.ok || !body.animal) {
         const message = animalSaveError(body.error ?? 'No se pudo guardar la ficha.');
         const errorField = animalErrorField(body.error ?? message);
@@ -821,7 +832,12 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
           reason: tagForm.reason.trim(),
         }),
       });
-      const body = await res.json() as { error?: string; animal?: AnimalDetail; warning?: string | null };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail; warning?: string | null };
+      if (res.ok && body.queued) {
+        setTagForm({ tag: '', effectiveDate: farmToday(), reason: '' });
+        setSuccess('Cambio de arete guardado en este dispositivo. Se sincronizará al recuperar señal.');
+        return;
+      }
       if (!res.ok || !body.animal) {
         setTagError(body.error ?? 'No se pudo cambiar el arete.');
         return;
@@ -858,7 +874,12 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
           }),
         },
       );
-      const body = await res.json() as { error?: string; animal?: AnimalDetail };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail };
+      if (res.ok && body.queued) {
+        setToggleReason('');
+        setSuccess('Cambio de disponibilidad guardado en este dispositivo. Se sincronizará al recuperar señal.');
+        return;
+      }
       if (!res.ok || !body.animal) {
         setToggleError(body.error ?? 'No se pudo actualizar la disponibilidad.');
         return;
@@ -887,7 +908,8 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
       const res = await fetch(`/api/animals/${encodeURIComponent(animalRequestKey(detail))}/transfer`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...transferForm, destinationBarnId: Number(transferForm.destinationBarnId),
           destinationStageCode: transferForm.destinationStageCode || detail.stageCode, locationCode: transferForm.locationCode || null, lotCode: transferForm.lotCode || null, operationKey: transferOperationKey }) });
-      const body = await res.json() as { error?: string; animal?: AnimalDetail; warning?: string | null };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail; warning?: string | null };
+      if (res.ok && body.queued) { setTransferOperationKey(newOperationKey('ani-transfer')); setTransferForm((prev) => ({ ...prev, destinationBarnId: '', destinationStageCode: '', reason: '' })); setSuccess('Traslado guardado en este dispositivo. Se sincronizará al recuperar señal.'); return; }
       if (!res.ok || !body.animal) { setPhysicalActionError(body.error ?? 'No se pudo trasladar el animal.'); return; }
       setDetail(body.animal); setTransferOperationKey(newOperationKey('ani-transfer'));
       setTransferForm((prev) => ({ ...prev, destinationBarnId: '', destinationStageCode: '', reason: '' }));
@@ -907,7 +929,8 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
     try {
       const res = await fetch(`/api/animals/${encodeURIComponent(animalRequestKey(detail))}/exit`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...exitForm, operationKey: exitOperationKey }) });
-      const body = await res.json() as { error?: string; animal?: AnimalDetail };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail };
+      if (res.ok && body.queued) { setExitOperationKey(newOperationKey('ani-exit')); setExitForm((prev) => ({ ...prev, causeCode: '', reason: '', saleAmount: '', counterparty: '', documentReference: '' })); setSuccess('Salida guardada en este dispositivo. Se sincronizará al recuperar señal.'); return; }
       if (!res.ok || !body.animal) { setPhysicalActionError(body.error ?? 'No se pudo registrar la salida.'); return; }
       setDetail(body.animal); setExitOperationKey(newOperationKey('ani-exit'));
       setExitForm((prev) => ({ ...prev, causeCode: '', reason: '', saleAmount: '', counterparty: '', documentReference: '' }));
@@ -927,7 +950,8 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ effectiveDate: farmToday(), reason: saleReturnReason.trim(), operationKey: saleReturnOperationKey }),
       });
-      const result = await response.json() as { error?: string; animal?: AnimalDetail };
+      const result = await response.json() as { error?: string; queued?: boolean; animal?: AnimalDetail };
+      if (response.ok && result.queued) { setSaleReturnOperationKey(newOperationKey('ani-sale-return')); setSuccess('Devolución de venta guardada en este dispositivo. Se sincronizará al recuperar señal.'); setSaleReturnModalOpen(false); setSaleReturnReason(''); return; }
       if (!response.ok || !result.animal) throw new Error(result.error || 'No se pudo devolver la venta');
       setDetail(result.animal);
       setSaleReturnOperationKey(newOperationKey('ani-sale-return'));
@@ -949,7 +973,8 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
     try {
       const res = await fetch(`/api/animals/${encodeURIComponent(animalRequestKey(detail))}/weights`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...weightForm, weightKg: Number(weightForm.weightKg), stageCode: weightForm.stageCode || detail.stageCode, operationKey: weightOperationKey }) });
-      const body = await res.json() as { error?: string; animal?: AnimalDetail };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail };
+      if (res.ok && body.queued) { setWeightOperationKey(newOperationKey('ani-pesaje')); setWeightForm((prev) => ({ ...prev, weightKg: '', note: '' })); setSuccess('Pesaje guardado en este dispositivo. Se sincronizará al recuperar señal.'); return; }
       if (!res.ok || !body.animal) { setWeightError(body.error ?? 'No se pudo registrar el pesaje.'); return; }
       setDetail(body.animal); setWeightOperationKey(newOperationKey('ani-pesaje'));
       setWeightForm((prev) => ({ ...prev, weightKg: '', note: '' })); setSuccess('Pesaje registrado con la ubicación histórica del animal.'); await loadList();
@@ -964,7 +989,8 @@ export function ModuloAnimales({ perfil, initialAnimalKey, barnNames = [], onCha
     try {
       const res = await fetch(`/api/animals/${encodeURIComponent(animalRequestKey(detail))}/weights/${weightCorrection.id}/correction`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ weightKg: Number(weightCorrection.kg), reason: weightCorrection.reason, operationKey: weightCorrection.operationKey }) });
-      const body = await res.json() as { error?: string; animal?: AnimalDetail };
+      const body = await res.json() as { error?: string; queued?: boolean; animal?: AnimalDetail };
+      if (res.ok && body.queued) { setWeightCorrection(null); setSuccess('Corrección de pesaje guardada en este dispositivo. Se sincronizará al recuperar señal.'); return; }
       if (!res.ok || !body.animal) { setWeightError(body.error ?? 'No se pudo corregir el pesaje.'); return; }
       setDetail(body.animal); setWeightCorrection(null); setSuccess('Corrección guardada; el pesaje original permanece en el historial.'); await loadList();
     } catch { setWeightError('No se pudo confirmar la corrección.'); }

@@ -16,14 +16,16 @@ export function SelectorGalpones({ perfil, selected, onContinue }: { perfil: Per
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch('/api/barns', { signal: AbortSignal.timeout(30_000) });
+        const response = await fetch('/api/barns', { signal: AbortSignal.timeout(12_000) });
         const data = await response.json() as { barns?: { id: number; name: string }[]; error?: string };
         if (!response.ok || !data.barns) throw new Error(data.error ?? 'No se pudieron cargar los galpones');
         if (!cancelled) { setBarns(data.barns); setIds(current => current.filter(id => data.barns!.some(barn => barn.id === id))); }
       } catch (err) { if (!cancelled) setError(errorMessage(err, 'No se pudieron cargar los galpones')); }
       finally { if (!cancelled) setLoading(false); }
     })();
-    return () => { cancelled = true; };
+    const onSynced = () => setRetryKey((k) => k + 1);
+    window.addEventListener('porcicola:synced', onSynced);
+    return () => { cancelled = true; window.removeEventListener('porcicola:synced', onSynced); };
   }, [managing, retryKey]);
   const closeManagement = () => { setLoading(true); setError(''); setManaging(false); };
   const allSelected = barns.length > 0 && ids.length === barns.length;

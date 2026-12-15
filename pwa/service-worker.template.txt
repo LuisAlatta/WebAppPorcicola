@@ -34,11 +34,30 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => {
-      const offline = await (await caches.open(CACHE_NAME)).match('/offline.html');
-      // Static hosting can redirect .html URLs. Navigation fallbacks must not retain that redirect flag.
-      return offline ? new Response(offline.body, {status:200,headers:offline.headers}) : new Response('Sin conexión', {status:503});
-    }));
+    event.respondWith((async () => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const response = await fetch(request, { signal: controller.signal });
+          clearTimeout(timer);
+          if (response.ok && response.type === 'basic') {
+            const cache = await caches.open(CACHE_NAME);
+            void cache.put('/', response.clone());
+          }
+          return response;
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        const cache = await caches.open(CACHE_NAME);
+        const appShell = (await cache.match('/')) || (await findStatic('/'));
+        if (appShell) return new Response(appShell.body, { status: 200, headers: appShell.headers });
+        const offline = await cache.match('/offline.html');
+        // Static hosting can redirect .html URLs. Navigation fallbacks must not retain that redirect flag.
+        return offline ? new Response(offline.body, { status: 200, headers: offline.headers }) : new Response('Sin conexión', { status: 503 });
+      }
+    })());
     return;
   }
   const previousChunk = /^\/assets\/[^/]+\.(js|css)$/.test(url.pathname);

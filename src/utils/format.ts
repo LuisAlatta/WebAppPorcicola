@@ -1,5 +1,15 @@
 export function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
+  if (err instanceof Error) {
+    const raw = err.message.trim();
+    if (err.name === 'TimeoutError' || err.name === 'AbortError' || /signal timed out|timed out|aborted/i.test(raw)) {
+      return 'La conexión tardó demasiado. Verifica tu señal e intenta nuevamente.';
+    }
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
+      return 'Sin conexión a internet. Verifica tu señal e intenta nuevamente.';
+    }
+    return raw || fallback;
+  }
+  return fallback;
 }
 
 export function money(minor: number, currency: string): string {

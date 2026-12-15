@@ -239,8 +239,8 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
           setSelectedVetId(firstBarn.veterinario?.id || '');
         }
       }
-    } catch {
-      setErrorMsg('No se pudieron cargar los datos de administración');
+    } catch (err) {
+      setErrorMsg(errorMessage(err, 'No se pudieron cargar los datos de administración'));
     } finally {
       setLoading(false);
     }
@@ -286,17 +286,20 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
             setSelectedVetId(first.veterinario?.id || '');
           }
         }
-      } catch {
-        if (isMounted) setErrorMsg('No se pudieron cargar los datos de administración');
+      } catch (err) {
+        if (isMounted) setErrorMsg(errorMessage(err, 'No se pudieron cargar los datos de administración'));
       } finally {
         if (isMounted) setLoading(false);
       }
     };
 
     void loadInitialData();
+    const onSynced = () => { void loadInitialData(); };
+    window.addEventListener('porcicola:synced', onSynced);
 
     return () => {
       isMounted = false;
+      window.removeEventListener('porcicola:synced', onSynced);
     };
   }, [perfil]);
 
@@ -370,7 +373,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
         }),
       });
 
-      const data = await res.json() as { ok?: boolean; user?: UserItem; error?: string };
+      const data = await res.json() as { ok?: boolean; queued?: boolean; user?: UserItem; error?: string };
       if (!res.ok) {
         setUserModalError(data.error || 'Error al crear usuario');
         return;
@@ -383,9 +386,11 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
       }
 
       setSuccessMsg(
-        activeTab === 'equipo'
-          ? `Cuenta ${newName.trim()} creada y seleccionada en el equipo. Pulsa "Guardar Asignación de Equipo" para confirmar.`
-          : `Usuario ${newName.trim()} creado exitosamente`,
+        data.queued
+          ? `Cuenta ${newName.trim()} guardada en este dispositivo. Se sincronizará automáticamente al recuperar señal.`
+          : activeTab === 'equipo'
+            ? `Cuenta ${newName.trim()} creada y seleccionada en el equipo. Pulsa "Guardar Asignación de Equipo" para confirmar.`
+            : `Usuario ${newName.trim()} creado exitosamente`,
       );
       setShowUserModal(false);
       setNewUsername('');
@@ -482,13 +487,17 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
         }),
       });
 
-      const data = await res.json() as { ok?: boolean; error?: string };
+      const data = await res.json() as { ok?: boolean; queued?: boolean; error?: string };
       if (!res.ok) {
         setBarnError(data.error || 'No se pudo guardar el galpón');
         return;
       }
 
-      setSuccessMsg(`${newBarnName} ${editingBarn ? 'actualizado' : 'creado'} exitosamente`);
+      setSuccessMsg(
+        data.queued
+          ? `${newBarnName} guardado en este dispositivo. Se sincronizará al recuperar señal.`
+          : `${newBarnName} ${editingBarn ? 'actualizado' : 'creado'} exitosamente`,
+      );
       setShowBarnModal(false);
       setNewBarnCode('');
       setNewBarnName('');
@@ -580,7 +589,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
         }),
       });
 
-      const data = await res.json() as { ok?: boolean; error?: string; replayed?: boolean };
+      const data = await res.json() as { ok?: boolean; queued?: boolean; error?: string; replayed?: boolean };
       if (!res.ok) {
         const msg = data.error || 'Error al asignar equipo. Los datos ingresados se conservan.';
         setTeamError(msg);
@@ -588,9 +597,11 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
       }
 
       setSuccessMsg(
-        data.replayed
-          ? 'Operación ya registrada: se devolvió el resultado anterior sin duplicar el evento (ACC-04).'
-          : 'Equipo del galpón actualizado y registrado en historial y auditoría exitosamente.',
+        data.queued
+          ? 'Asignación de equipo guardada en este dispositivo. Se sincronizará automáticamente al recuperar señal.'
+          : data.replayed
+            ? 'Operación ya registrada: se devolvió el resultado anterior sin duplicar el evento (ACC-04).'
+            : 'Equipo del galpón actualizado y registrado en historial y auditoría exitosamente.',
       );
       setDeactivatePrevResp(false);
       setAssignmentReason('');

@@ -9,6 +9,7 @@ import { MenuPrincipal } from './components/MenuPrincipal';
 import { BottomNav } from './components/BottomNav';
 import { SelectorGalpones } from './components/SelectorGalpones';
 import { installBarnScopeFetch, setSelectedBarnIds } from './utils/barn-scope';
+import { installOfflineSupport, warmOfflineCache } from './utils/offline';
 import { ModuloAdministracion } from './components/ModuloAdministracion';
 import { ModuloConfiguracion } from './components/ModuloConfiguracion';
 import { ModuloInventario } from './components/ModuloInventario';
@@ -85,6 +86,7 @@ function App() {
           setUsuarioActual(data.user.username);
           setEstaAutenticado(true);
           setEstadoSesion('lista');
+          void warmOfflineCache(data.user.role);
         } else if(res.status===401){
           setEstaAutenticado(false);
           setEstadoSesion('lista');
@@ -159,6 +161,7 @@ function App() {
     setEstaAutenticado(true);
     setChoosingBarns(false);
     handleNavigate('galpones');
+    void warmOfflineCache(perfil);
   };
 
   const handleLogout = async () => {
@@ -200,6 +203,7 @@ function App() {
       setBarnSelection({ ids, names });
       setChoosingBarns(false);
       handleNavigate(vistaActual === 'galpones' ? 'inicio' : vistaActual);
+      void warmOfflineCache(perfilActual, ids);
     }} />;
     switch (vistaActual) {
       case 'inicio':
@@ -290,6 +294,7 @@ function App() {
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  installOfflineSupport();
   installBarnScopeFetch();
   createRoot(rootElement).render(
     <React.StrictMode>
