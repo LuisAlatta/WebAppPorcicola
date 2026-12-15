@@ -2111,11 +2111,12 @@ fieldset:not(.field-outline) > legend {
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .module-tab svg { flex-shrink: 0; }
-.module-tab-label { min-width: 0; overflow-wrap: anywhere; }
+.module-tab-label { min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .module-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-width: 1.25rem;
   height: 1.25rem;
   padding: 0 0.3125rem;
@@ -2135,6 +2136,17 @@ fieldset:not(.field-outline) > legend {
 .module-tab.is-active .module-tab-count { border-color: var(--color-primary-ring, #c7d9cc); color: var(--color-primary); }
 .module-tab:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
 .module-tab:disabled { opacity: 0.55; cursor: not-allowed; }
+
+@media (max-width: 560px) {
+  .module-tab {
+    flex-wrap: wrap;
+    column-gap: 0.25rem;
+    row-gap: 0.2rem;
+    padding: 0.45rem 0.35rem;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+}
 
 @media (min-width: 720px) {
   .module-tabs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
@@ -2676,10 +2688,25 @@ fieldset:not(.field-outline) > legend {
 .barn-team-role { flex-shrink: 0; }
 .barn-team-name { min-width: 0; margin-left: auto; color: var(--color-text); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .barn-team-missing { min-width: 0; margin-left: auto; color: var(--color-danger); text-align: right; }
-.team-role-card { border-left: 3px solid var(--color-border); }
+.team-role-card { border-left: 3px solid var(--color-border); display: flex; flex-direction: column; }
 .team-role-card[data-role="responsable"] { border-left-color: var(--color-primary); }
 .team-role-card[data-role="operario"] { border-left-color: var(--color-warning); }
 .team-role-card[data-role="veterinario"] { border-left-color: var(--color-success, var(--color-primary)); }
+.team-role-empty {
+  margin-top: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-ui);
+  background: var(--color-bg);
+  border: 1px dashed var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.team-role-empty p { margin: 0; color: var(--color-text-secondary, var(--color-text-muted)); line-height: 1.35; }
+.team-role-empty-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.team-role-empty-actions .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; line-height: 1; }
+.team-role-footer { margin-top: 0.5rem; display: flex; justify-content: flex-start; }
+.team-role-create-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; padding-inline: 0.5rem; line-height: 1; }
 .admin-form-span2 { grid-column: span 2; }
 .admin-team-form > .btn[type="submit"] { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.875rem; }
 @media (max-width: 768px) {

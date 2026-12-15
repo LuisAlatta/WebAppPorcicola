@@ -128,6 +128,19 @@ const ACTION_LABEL: Record<AuditItem['action'], string> = {
   delete: 'Baja',
 };
 
+const GENERIC_ROLE_USERNAMES = new Set(['responsable', 'operario', 'veterinario', 'administrador', 'admin']);
+
+export function formatUserOptionLabel(user: { name: string; username: string }): string {
+  const name = user.name.trim();
+  const username = user.username.trim();
+  if (!username) return name;
+  const lowerName = name.toLowerCase();
+  const lowerUser = username.toLowerCase();
+  if (lowerName.includes(lowerUser)) return name;
+  if (GENERIC_ROLE_USERNAMES.has(lowerUser) && /\([^)]+\)/.test(name)) return name;
+  return `${name} (${username})`;
+}
+
 export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: ModuloAdministracionProps) {
   const [activeTab, setActiveTab] = useState<'usuarios' | 'galpones' | 'equipo' | 'historial' | 'auditoria' | 'configuracion'>(barnsOnly ? 'galpones' : 'usuarios');
   const [users, setUsers] = useState<UserItem[]>([]);
@@ -141,9 +154,13 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [userToggleTarget, setUserToggleTarget] = useState<UserItem | null>(null);
   const [userToggling, setUserToggling] = useState(false);
+  const [reactivateBarnId, setReactivateBarnId] = useState<number | ''>('');
+  const [reactivateError, setReactivateError] = useState<string | null>(null);
 
   // Formulario nuevo usuario
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
+  const [userSaving, setUserSaving] = useState<boolean>(false);
+  const [userModalError, setUserModalError] = useState<string | null>(null);
   const [newUsername, setNewUsername] = useState<string>('');
   const [newName, setNewName] = useState<string>('');
   const [newRole, setNewRole] = useState<Perfil>('operario');
@@ -175,6 +192,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
   const [assignmentEffectiveDate, setAssignmentEffectiveDate] = useState<string>(() => farmToday());
   const [assignmentOperationKey, setAssignmentOperationKey] = useState<string>(() => newOperationKey('asig'));
   const [assignmentSaving, setAssignmentSaving] = useState<boolean>(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
 
   // Corrección con historial (T06 · GES-03)
   const [correctionTarget, setCorrectionTarget] = useState<HistoryItem | null>(null);
@@ -309,11 +327,36 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
     );
   }
 
+  const openCreateUserModal = (defaultRole: Perfil = 'operario', defaultBarnId?: number | '') => {
+    setUserModalError(null);
+    setErrorMsg(null);
+    setTeamError(null);
+    setSuccessMsg(null);
+    setNewName('');
+    setNewUsername('');
+    setNewPassword('');
+    setNewRole(defaultRole);
+    const resolvedBarnId = defaultBarnId !== undefined && defaultBarnId !== ''
+      ? Number(defaultBarnId)
+      : (selectedBarnId !== '' ? Number(selectedBarnId) : barns[0]?.id);
+    setNewBarnIds(defaultRole === 'responsable' && resolvedBarnId ? [resolvedBarnId] : []);
+    setShowUserModal(true);
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (userSaving) return;
+    setUserModalError(null);
     setErrorMsg(null);
+    setTeamError(null);
     setSuccessMsg(null);
 
+    if (newRole === 'responsable' && newBarnIds.length === 0) {
+      setUserModalError('Seleccione un galpón inicial para activar el Usuario Responsable.');
+      return;
+    }
+
+    setUserSaving(true);
     try {
       const res = await fetch('/api/admin/users', {
         method: 'POST',
@@ -323,17 +366,27 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
           name: newName,
           role: newRole,
           password: newPassword,
-          barnIds: newBarnIds,
+          barnIds: newRole === 'responsable' ? newBarnIds : [],
         }),
       });
 
-      const data = await res.json() as { ok?: boolean; error?: string };
+      const data = await res.json() as { ok?: boolean; user?: UserItem; error?: string };
       if (!res.ok) {
-        setErrorMsg(data.error || 'Error al crear usuario');
+        setUserModalError(data.error || 'Error al crear usuario');
         return;
       }
 
-      setSuccessMsg(`Usuario ${newName} creado exitosamente`);
+      if (data.user) {
+        if (data.user.role === 'responsable') setSelectedRespId(data.user.id);
+        else if (data.user.role === 'operario') setSelectedOperId(data.user.id);
+        else if (data.user.role === 'veterinario') setSelectedVetId(data.user.id);
+      }
+
+      setSuccessMsg(
+        activeTab === 'equipo'
+          ? `Cuenta ${newName.trim()} creada y seleccionada en el equipo. Pulsa "Guardar Asignación de Equipo" para confirmar.`
+          : `Usuario ${newName.trim()} creado exitosamente`,
+      );
       setShowUserModal(false);
       setNewUsername('');
       setNewName('');
@@ -341,37 +394,72 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
       setNewBarnIds([]);
       await refreshData();
     } catch (err) {
-      setErrorMsg(errorMessage(err, 'Error al crear usuario'));
+      setUserModalError(errorMessage(err, 'Error al crear usuario'));
+    } finally {
+      setUserSaving(false);
     }
   };
 
-  const handleToggleUserStatus = async (user: UserItem) => {
+  const openUserToggle = (user: UserItem) => {
+    setReactivateError(null);
+    setReactivateBarnId(selectedBarnId !== '' ? Number(selectedBarnId) : (barns[0]?.id ?? ''));
+    setUserToggleTarget(user);
+  };
+
+  const handleToggleUserStatus = async (user: UserItem, barnIds?: number[]) => {
     setErrorMsg(null);
+    setTeamError(null);
+    setReactivateError(null);
     setSuccessMsg(null);
     setUserToggling(true);
     const nextStatus = user.is_active === 1 ? 0 : 1;
 
     try {
+      const payload: { is_active: number; barnIds?: number[] } = { is_active: nextStatus };
+      if (barnIds && barnIds.length > 0) payload.barnIds = barnIds;
       const res = await fetch(`/api/admin/users/${user.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_active: nextStatus }),
+        body: JSON.stringify(payload),
       });
 
-      const data = await res.json() as { ok?: boolean; error?: string };
+      const data = await res.json() as { ok?: boolean; user?: UserItem; error?: string };
       if (!res.ok) {
-        setErrorMsg(data.error || 'Error al actualizar estado del usuario');
+        const msg = data.error || 'Error al actualizar estado del usuario';
+        if (userToggleTarget) setReactivateError(msg);
+        else if (activeTab === 'equipo') setTeamError(msg);
+        else setErrorMsg(msg);
         return;
       }
 
+      if (nextStatus === 1) {
+        if (user.role === 'responsable') setSelectedRespId(user.id);
+        else if (user.role === 'operario') setSelectedOperId(user.id);
+        else if (user.role === 'veterinario') setSelectedVetId(user.id);
+      }
+
       setUserToggleTarget(null);
-      setSuccessMsg(`Estado de ${user.name} actualizado exitosamente`);
+      setSuccessMsg(
+        activeTab === 'equipo' && nextStatus === 1
+          ? `Cuenta ${user.name} reactivada y seleccionada en el equipo.`
+          : `Estado de ${user.name} actualizado exitosamente`,
+      );
       await refreshData();
     } catch (err) {
-      setErrorMsg(errorMessage(err, 'Error al actualizar estado del usuario'));
+      const msg = errorMessage(err, 'Error al actualizar estado del usuario');
+      if (userToggleTarget) setReactivateError(msg);
+      else if (activeTab === 'equipo') setTeamError(msg);
+      else setErrorMsg(msg);
     } finally {
       setUserToggling(false);
     }
+  };
+
+  const handleReactivateForTeam = (user: UserItem) => {
+    const barnIds = user.role === 'responsable' && user.barns.length === 0 && selectedBarnId !== ''
+      ? [Number(selectedBarnId)]
+      : undefined;
+    void handleToggleUserStatus(user, barnIds);
   };
 
   const handleCreateBarn = async (e: React.FormEvent) => {
@@ -433,15 +521,43 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
   const handleSaveTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setTeamError(null);
     setSuccessMsg(null);
 
-    if (selectedBarnId === '' || selectedRespId === '' || selectedOperId === '' || selectedVetId === '') {
-      setErrorMsg('Para asignar equipo se requiere Usuario responsable, Operario y Médico veterinario (ADM-02). Los datos ingresados se conservan.');
+    const missingRoles: string[] = [];
+    if (selectedRespId === '') {
+      missingRoles.push(
+        activeResponsables.length === 0
+          ? 'Usuario responsable (crea o activa una cuenta en el bloque 1)'
+          : 'Usuario responsable',
+      );
+    }
+    if (selectedOperId === '') {
+      missingRoles.push(
+        activeOperarios.length === 0
+          ? 'Operario de campo (crea o activa una cuenta en el bloque 2)'
+          : 'Operario de campo',
+      );
+    }
+    if (selectedVetId === '') {
+      missingRoles.push(
+        activeVeterinarios.length === 0
+          ? 'Médico veterinario (crea o activa una cuenta en el bloque 3)'
+          : 'Médico veterinario',
+      );
+    }
+
+    if (selectedBarnId === '' || missingRoles.length > 0) {
+      const msg = selectedBarnId === ''
+        ? 'Seleccione un galpón para asignar su equipo operativo.'
+        : `Falta asignar: ${missingRoles.join(', ')}. Cada galpón operativo requiere los tres roles activos (ADM-02). Los datos ingresados se conservan.`;
+      setTeamError(msg);
       return;
     }
 
     if (!assignmentEffectiveDate) {
-      setErrorMsg('Indique la fecha efectiva de la asignación. Los datos ingresados se conservan.');
+      const msg = 'Indique la fecha efectiva de la asignación. Los datos ingresados se conservan.';
+      setTeamError(msg);
       return;
     }
 
@@ -466,7 +582,8 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
 
       const data = await res.json() as { ok?: boolean; error?: string; replayed?: boolean };
       if (!res.ok) {
-        setErrorMsg(data.error || 'Error al asignar equipo. Los datos ingresados se conservan.');
+        const msg = data.error || 'Error al asignar equipo. Los datos ingresados se conservan.';
+        setTeamError(msg);
         return;
       }
 
@@ -481,7 +598,8 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
       setAssignmentOperationKey(newOperationKey('asig'));
       await refreshData();
     } catch (err) {
-      setErrorMsg(`No se pudo confirmar la operación: ${errorMessage(err, 'error de conexión')}. Reintente con el mismo formulario; la clave de reintento evita duplicados.`);
+      const msg = `No se pudo confirmar la operación: ${errorMessage(err, 'error de conexión')}. Reintente con el mismo formulario; la clave de reintento evita duplicados.`;
+      setTeamError(msg);
     } finally {
       setAssignmentSaving(false);
     }
@@ -564,6 +682,9 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
   const activeResponsables = users.filter((u) => u.role === 'responsable' && u.is_active === 1);
   const activeOperarios = users.filter((u) => u.role === 'operario' && u.is_active === 1);
   const activeVeterinarios = users.filter((u) => u.role === 'veterinario' && u.is_active === 1);
+  const inactiveResponsables = users.filter((u) => u.role === 'responsable' && u.is_active === 0);
+  const inactiveOperarios = users.filter((u) => u.role === 'operario' && u.is_active === 0);
+  const inactiveVeterinarios = users.filter((u) => u.role === 'veterinario' && u.is_active === 0);
 
   const correctionCandidates = (() => {
     if (!correctionTarget) return [] as UserItem[];
@@ -626,7 +747,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setShowUserModal(true)}
+              onClick={() => openCreateUserModal('operario')}
             >
               <span className="inline-flex items-center justify-center gap-2 leading-none">
                 <IconPlus size={16} />
@@ -669,7 +790,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                       type="button"
                       className="btn btn-outline"
                       disabled={userToggling}
-                      onClick={() => setUserToggleTarget(u)}
+                      onClick={() => openUserToggle(u)}
                       title={u.is_active === 1 ? 'Desactivar cuenta' : 'Activar cuenta'}
                     >
                       <IconUser size={14} /><span>{u.is_active === 1 ? 'Desactivar' : 'Activar'}</span>
@@ -680,103 +801,80 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
             </DataCardList>
           )}
           {userToggleTarget && (
-            <ConfirmDialog
-              title={userToggleTarget.is_active === 1 ? `Desactivar a ${userToggleTarget.name}` : `Activar a ${userToggleTarget.name}`}
-              description={userToggleTarget.is_active === 1
-                ? 'La cuenta dejará de poder iniciar sesión hasta volver a activarla.'
-                : 'La cuenta recuperará acceso a los galpones que tenga asignados.'}
-              confirmLabel={userToggleTarget.is_active === 1 ? 'Desactivar' : 'Activar'}
-              busyLabel="Guardando…"
-              busy={userToggling}
-              tone={userToggleTarget.is_active === 1 ? 'danger' : 'primary'}
-              onConfirm={() => void handleToggleUserStatus(userToggleTarget)}
-              onDismiss={() => setUserToggleTarget(null)}
-            />
-          )}
-
-          {/* Modal / Formulario Nueva Cuenta */}
-          {showUserModal && (
-            <ModalDialog labelledBy="admin-create-user-dialog-title" onDismiss={() => setShowUserModal(false)}>
-                <h4 id="admin-create-user-dialog-title" className="text-lg font-bold mb-3">Crear Nueva Cuenta</h4>
-                {errorMsg && <InlineAlert tone="error">{errorMsg}</InlineAlert>}
-                <form onSubmit={handleCreateUser}>
-                  <FormField label="Nombre Completo:" className="mb-2" labelClassName="text-sm">
-                    <input
-                      type="text"
-                      className="form-input"
-                      required
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Ej. Juan Pérez"
-                    />
-                  </FormField>
-                  <FormField label="Identificador / Correo de Acceso:" className="mb-2" labelClassName="text-sm">
-                    <input
-                      type="text"
-                      className="form-input"
-                      required
-                      value={newUsername}
-                      onChange={(e) => setNewUsername(e.target.value)}
-                      placeholder="Ej. juan.perez@granja.pe"
-                    />
-                  </FormField>
-                  <FormField label="Contraseña (mínimo 8 caracteres):" className="mb-2" labelClassName="text-sm">
-                    <input
-                      type="password"
-                      className="form-input"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="********"
-                    />
-                  </FormField>
-                  <FormField label="Perfil Operativo:" className="mb-3" labelClassName="text-sm">
+            userToggleTarget.is_active === 0 && userToggleTarget.role === 'responsable' && userToggleTarget.barns.length === 0 ? (
+              <ModalDialog
+                labelledBy="admin-reactivate-user-dialog-title"
+                onDismiss={() => setUserToggleTarget(null)}
+                dismissDisabled={userToggling}
+              >
+                <h4 id="admin-reactivate-user-dialog-title" className="text-lg font-bold mb-2">
+                  Activar a {userToggleTarget.name}
+                </h4>
+                <p className="text-sm text-muted mb-3">
+                  Un Usuario Responsable activo debe tener al menos un galpón asignado. Elige el galpón inicial para reactivar su cuenta.
+                </p>
+                {reactivateError && <InlineAlert tone="error">{reactivateError}</InlineAlert>}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (reactivateBarnId === '') {
+                      setReactivateError('Seleccione un galpón para activar esta cuenta.');
+                      return;
+                    }
+                    void handleToggleUserStatus(userToggleTarget, [Number(reactivateBarnId)]);
+                  }}
+                >
+                  <FormField label="Galpón asignado al activar:" className="mb-3" labelClassName="text-sm">
                     <select
                       className="form-select"
-                      value={newRole}
-                      onChange={(e) => setNewRole(e.target.value as Perfil)}
+                      required
+                      value={reactivateBarnId}
+                      disabled={userToggling}
+                      onChange={(e) => setReactivateBarnId(e.target.value ? Number(e.target.value) : '')}
                     >
-                      <option value="operario">Operario (Campo / Tareas)</option>
-                      <option value="responsable">Usuario Responsable (Galpones / Producción)</option>
-                      <option value="veterinario">Médico Veterinario (Sanidad / Reproducción)</option>
-                      <option value="administrador">Administrador (Control total)</option>
+                      <option value="">Seleccione un galpón...</option>
+                      {barns.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} - {b.name}
+                        </option>
+                      ))}
                     </select>
                   </FormField>
-
-                  {newRole === 'responsable' && (
-                    <FormField label="Galpón Inicial Asignado (Obligatorio para Responsable activo):" className="mb-3" labelClassName="text-sm">
-                      <select
-                        className="form-select"
-                        required
-                        value={newBarnIds[0] || ''}
-                        onChange={(e) => setNewBarnIds([Number(e.target.value)])}
-                      >
-                        <option value="">Seleccione un galpón...</option>
-                        {barns.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.code} - {b.name}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                  )}
-
                   <div className="form-actions form-actions-sticky mt-4">
                     <button
                       type="button"
                       className="btn btn-outline"
-                      onClick={() => setShowUserModal(false)}
+                      disabled={userToggling}
+                      onClick={() => setUserToggleTarget(null)}
                       data-action="back"
                     >
                       Cancelar
                     </button>
-                    <button type="submit" className="btn btn-primary" data-action="save">
-                      Crear Cuenta
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={userToggling || reactivateBarnId === ''}
+                      data-action="save"
+                    >
+                      {userToggling ? 'Guardando…' : 'Activar cuenta'}
                     </button>
                   </div>
                 </form>
-            </ModalDialog>
+              </ModalDialog>
+            ) : (
+              <ConfirmDialog
+                title={userToggleTarget.is_active === 1 ? `Desactivar a ${userToggleTarget.name}` : `Activar a ${userToggleTarget.name}`}
+                description={userToggleTarget.is_active === 1
+                  ? 'La cuenta dejará de poder iniciar sesión hasta volver a activarla.'
+                  : 'La cuenta recuperará acceso a los galpones que tenga asignados.'}
+                confirmLabel={userToggleTarget.is_active === 1 ? 'Desactivar' : 'Activar'}
+                busyLabel="Guardando…"
+                busy={userToggling}
+                tone={userToggleTarget.is_active === 1 ? 'danger' : 'primary'}
+                onConfirm={() => void handleToggleUserStatus(userToggleTarget)}
+                onDismiss={() => setUserToggleTarget(null)}
+              />
+            )
           )}
         </div>
       )}
@@ -961,15 +1059,16 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
             Cada galpón operativo requiere un Usuario responsable, un Operario y un Médico veterinario activos (ADM-02).
           </p>
 
-          <form onSubmit={handleSaveTeam} className="admin-team-form">
+          <form onSubmit={handleSaveTeam} className="admin-team-form" noValidate>
             <FormField label="Seleccionar Galpón:" className="mb-3" labelClassName="font-bold">
               <select
                 className="form-select"
                 required
                 value={selectedBarnId}
                 onChange={(e) => {
-                  const bId = Number(e.target.value);
+                  const bId = e.target.value ? Number(e.target.value) : '';
                   setSelectedBarnId(bId);
+                  setTeamError(null);
                   const barn = barns.find((b) => b.id === bId);
                   if (barn) {
                     setSelectedRespId(barn.responsable?.id || '');
@@ -993,17 +1092,59 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                   className="form-select"
                   required
                   value={selectedRespId}
-                  onChange={(e) => setSelectedRespId(Number(e.target.value))}
+                  onChange={(e) => { setSelectedRespId(e.target.value ? Number(e.target.value) : ''); setTeamError(null); }}
                 >
-                  <option value="">Seleccione Responsable...</option>
+                  <option value="">{activeResponsables.length === 0 ? 'Sin responsables activos' : 'Seleccione Responsable...'}</option>
                   {activeResponsables.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.name} ({u.username})
+                      {formatUserOptionLabel(u)}
                     </option>
                   ))}
                 </select>
                 </FormField>
                 <span className="text-xs text-muted mt-1">Supervisa galpones y finanzas</span>
+                {activeResponsables.length === 0 ? (
+                  <div className="team-role-empty" role="status">
+                    <p className="text-xs">
+                      {inactiveResponsables.length > 0
+                        ? 'No hay ningún Usuario Responsable activo. Reactiva una cuenta o crea una nueva aquí mismo.'
+                        : 'Todavía no hay una cuenta de Usuario Responsable creada. Crea una para completar el equipo.'}
+                    </p>
+                    <div className="team-role-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openCreateUserModal('responsable', selectedBarnId)}
+                      >
+                        <IconPlus size={14} />
+                        <span>Crear responsable</span>
+                      </button>
+                      {inactiveResponsables.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={userToggling}
+                          onClick={() => handleReactivateForTeam(u)}
+                        >
+                          <IconUser size={14} />
+                          <span>Reactivar a {u.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="team-role-footer">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm team-role-create-btn"
+                      onClick={() => openCreateUserModal('responsable', selectedBarnId)}
+                    >
+                      <IconPlus size={14} />
+                      <span>Nuevo responsable</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="form-group card p-3 team-role-card" data-role="operario">
@@ -1012,17 +1153,59 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                   className="form-select"
                   required
                   value={selectedOperId}
-                  onChange={(e) => setSelectedOperId(Number(e.target.value))}
+                  onChange={(e) => { setSelectedOperId(e.target.value ? Number(e.target.value) : ''); setTeamError(null); }}
                 >
-                  <option value="">Seleccione Operario...</option>
+                  <option value="">{activeOperarios.length === 0 ? 'Sin operarios activos' : 'Seleccione Operario...'}</option>
                   {activeOperarios.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.name} ({u.username})
+                      {formatUserOptionLabel(u)}
                     </option>
                   ))}
                 </select>
                 </FormField>
                 <span className="text-xs text-muted mt-1">Registra movimientos y pesajes</span>
+                {activeOperarios.length === 0 ? (
+                  <div className="team-role-empty" role="status">
+                    <p className="text-xs">
+                      {inactiveOperarios.length > 0
+                        ? 'No hay ningún Operario activo. Reactiva una cuenta o crea una nueva.'
+                        : 'Todavía no hay una cuenta de Operario creada.'}
+                    </p>
+                    <div className="team-role-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openCreateUserModal('operario', selectedBarnId)}
+                      >
+                        <IconPlus size={14} />
+                        <span>Crear operario</span>
+                      </button>
+                      {inactiveOperarios.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={userToggling}
+                          onClick={() => handleReactivateForTeam(u)}
+                        >
+                          <IconUser size={14} />
+                          <span>Reactivar a {u.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="team-role-footer">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm team-role-create-btn"
+                      onClick={() => openCreateUserModal('operario', selectedBarnId)}
+                    >
+                      <IconPlus size={14} />
+                      <span>Nuevo operario</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="form-group card p-3 team-role-card" data-role="veterinario">
@@ -1031,17 +1214,59 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                   className="form-select"
                   required
                   value={selectedVetId}
-                  onChange={(e) => setSelectedVetId(Number(e.target.value))}
+                  onChange={(e) => { setSelectedVetId(e.target.value ? Number(e.target.value) : ''); setTeamError(null); }}
                 >
-                  <option value="">Seleccione Veterinario...</option>
+                  <option value="">{activeVeterinarios.length === 0 ? 'Sin veterinarios activos' : 'Seleccione Veterinario...'}</option>
                   {activeVeterinarios.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.name} ({u.username})
+                      {formatUserOptionLabel(u)}
                     </option>
                   ))}
                 </select>
                 </FormField>
                 <span className="text-xs text-muted mt-1">Gestiona sanidad y reproducción</span>
+                {activeVeterinarios.length === 0 ? (
+                  <div className="team-role-empty" role="status">
+                    <p className="text-xs">
+                      {inactiveVeterinarios.length > 0
+                        ? 'No hay ningún Médico Veterinario activo. Reactiva una cuenta o crea una nueva.'
+                        : 'Todavía no hay una cuenta de Médico Veterinario creada.'}
+                    </p>
+                    <div className="team-role-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openCreateUserModal('veterinario', selectedBarnId)}
+                      >
+                        <IconPlus size={14} />
+                        <span>Crear veterinario</span>
+                      </button>
+                      {inactiveVeterinarios.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={userToggling}
+                          onClick={() => handleReactivateForTeam(u)}
+                        >
+                          <IconUser size={14} />
+                          <span>Reactivar a {u.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="team-role-footer">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm team-role-create-btn"
+                      onClick={() => openCreateUserModal('veterinario', selectedBarnId)}
+                    >
+                      <IconPlus size={14} />
+                      <span>Nuevo veterinario</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1098,6 +1323,8 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                 </span>
               </label>
             </div>
+
+            {teamError && <InlineAlert tone="error" onDismiss={() => setTeamError(null)}>{teamError}</InlineAlert>}
 
             <div className="form-actions">
             <button type="submit" className="btn btn-primary" disabled={assignmentSaving} data-action="save">
@@ -1195,12 +1422,12 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
                       className="form-select"
                       required
                       value={correctionUserId}
-                      onChange={(e) => setCorrectionUserId(Number(e.target.value))}
+                      onChange={(e) => setCorrectionUserId(e.target.value ? Number(e.target.value) : '')}
                     >
                       <option value="">Seleccione el titular correcto...</option>
                       {correctionCandidates.map((u) => (
                         <option key={u.id} value={u.id}>
-                          {u.name} ({u.username})
+                          {formatUserOptionLabel(u)}
                         </option>
                       ))}
                     </select>
@@ -1323,6 +1550,110 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
       {/* 6. PESTAÑA: CONFIGURACIÓN VERSIONADA (T07 · CFG-01..CFG-05) */}
       {activeTab === 'configuracion' && (
         <ModuloConfiguracion />
+      )}
+
+      {/* Modal compartido para crear cuentas desde Usuarios o Equipo operativo */}
+      {showUserModal && (
+        <ModalDialog
+          labelledBy="admin-create-user-dialog-title"
+          onDismiss={() => setShowUserModal(false)}
+          dismissDisabled={userSaving}
+        >
+          <h4 id="admin-create-user-dialog-title" className="text-lg font-bold mb-3">Crear Nueva Cuenta</h4>
+          {userModalError && <InlineAlert tone="error">{userModalError}</InlineAlert>}
+          <form onSubmit={handleCreateUser}>
+            <FormField label="Nombre Completo:" className="mb-2" labelClassName="text-sm">
+              <input
+                type="text"
+                className="form-input"
+                required
+                disabled={userSaving}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Ej. Carlos Mendoza"
+              />
+            </FormField>
+            <FormField label="Identificador / Correo de Acceso:" className="mb-2" labelClassName="text-sm">
+              <input
+                type="text"
+                className="form-input"
+                required
+                disabled={userSaving}
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="Ej. carlos.mendoza@granja.pe"
+              />
+            </FormField>
+            <FormField label="Contraseña (mínimo 8 caracteres):" className="mb-2" labelClassName="text-sm">
+              <input
+                type="password"
+                className="form-input"
+                required
+                minLength={8}
+                disabled={userSaving}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="********"
+              />
+            </FormField>
+            <FormField label="Perfil Operativo:" className="mb-3" labelClassName="text-sm">
+              <select
+                className="form-select"
+                disabled={userSaving}
+                value={newRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value as Perfil;
+                  setNewRole(nextRole);
+                  if (nextRole === 'responsable' && newBarnIds.length === 0) {
+                    const fallbackBarnId = selectedBarnId !== '' ? Number(selectedBarnId) : barns[0]?.id;
+                    if (fallbackBarnId) setNewBarnIds([fallbackBarnId]);
+                  } else if (nextRole !== 'responsable') {
+                    setNewBarnIds([]);
+                  }
+                }}
+              >
+                <option value="operario">Operario (Campo / Tareas)</option>
+                <option value="responsable">Usuario Responsable (Galpones / Producción)</option>
+                <option value="veterinario">Médico Veterinario (Sanidad / Reproducción)</option>
+                <option value="administrador">Administrador (Control total)</option>
+              </select>
+            </FormField>
+
+            {newRole === 'responsable' && (
+              <FormField label="Galpón Inicial Asignado (Obligatorio para Responsable activo):" className="mb-3" labelClassName="text-sm">
+                <select
+                  className="form-select"
+                  required
+                  disabled={userSaving}
+                  value={newBarnIds[0] || ''}
+                  onChange={(e) => setNewBarnIds(e.target.value ? [Number(e.target.value)] : [])}
+                >
+                  <option value="">Seleccione un galpón...</option>
+                  {barns.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} - {b.name}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            )}
+
+            <div className="form-actions form-actions-sticky mt-4">
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={userSaving}
+                onClick={() => setShowUserModal(false)}
+                data-action="back"
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={userSaving} data-action="save">
+                {userSaving ? 'Creando…' : 'Crear Cuenta'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

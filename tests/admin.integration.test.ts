@@ -482,6 +482,20 @@ describe('Módulo exclusivo de administración · T05', () => {
     // Verificar que R2 quedó desactivado atómicamente
     const r2Check = await db.prepare('SELECT is_active FROM users WHERE id = ?').bind(r2Data.user.id).first() as { is_active: number };
     expect(r2Check.is_active).toBe(0);
+
+    // Reactivar a R2 indicando galpón inicial funciona y permite reasignarlo al equipo
+    const reactivateR2 = await worker.fetch(
+      new Request(`http://localhost/api/admin/users/${r2Data.user.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ is_active: 1, barnIds: [3] }),
+      }),
+      { DB: db },
+    );
+    expect(reactivateR2.status).toBe(200);
+    const reactivated = await reactivateR2.json() as { user: { is_active: number; barns: { id: number }[] } };
+    expect(reactivated.user.is_active).toBe(1);
+    expect(reactivated.user.barns.some((b) => b.id === 3)).toBe(true);
   });
 
   it('invariante: impide desactivar o cambiar el rol del único administrador activo', async () => {
