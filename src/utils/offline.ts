@@ -1,5 +1,5 @@
 import { getSelectedBarnIds } from './barn-scope';
-import { newOperationKey, setOfflineQueueReady } from './operations';
+import { farmToday, newOperationKey, setOfflineQueueReady } from './operations';
 import type { Perfil } from '../types';
 
 const DB_NAME = 'porcicola-offline-v1';
@@ -110,14 +110,36 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function readCacheGet(key: string): Promise<CachedEntry | null> {
+async function readCacheGet(key: string, fallbackMatcher?: { pathname: string; barnScope: string }): Promise<CachedEntry | null> {
+  const findFallback = (entries: CachedEntry[]): CachedEntry | null => {
+    if (!fallbackMatcher) return null;
+    const suffix = `::barns=${fallbackMatcher.barnScope}`;
+    const prefix = fallbackMatcher.pathname;
+    const candidates = entries
+      .filter((entry) => entry.key.endsWith(suffix) && (entry.key.startsWith(`${prefix}?`) || entry.key.startsWith(`${prefix}::`)))
+      .sort((a, b) => b.cachedAt.localeCompare(a.cachedAt));
+    return candidates[0] ?? null;
+  };
+
   const db = await openOfflineDb();
-  if (!db) return memoryCache.get(key) ?? null;
+  if (!db) {
+    return memoryCache.get(key) ?? findFallback(Array.from(memoryCache.values()));
+  }
   return new Promise<CachedEntry | null>((resolve) => {
     try {
       const tx = db.transaction(STORE_CACHE, 'readonly');
-      const req = tx.objectStore(STORE_CACHE).get(key);
-      req.onsuccess = () => resolve((req.result as CachedEntry | undefined) ?? null);
+      const store = tx.objectStore(STORE_CACHE);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const exact = (req.result as CachedEntry | undefined) ?? null;
+        if (exact || !fallbackMatcher) {
+          resolve(exact);
+          return;
+        }
+        const allReq = store.getAll();
+        allReq.onsuccess = () => resolve(findFallback((allReq.result as CachedEntry[] | undefined) ?? []));
+        allReq.onerror = () => resolve(memoryCache.get(key) ?? null);
+      };
       req.onerror = () => resolve(memoryCache.get(key) ?? null);
     } catch {
       resolve(memoryCache.get(key) ?? null);
@@ -485,24 +507,39 @@ export async function discardOfflineItem(id: string): Promise<void> {
 
 export async function warmOfflineCache(perfil: Perfil, barnIds: number[] = []): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  const urls: string[] = ['/api/auth/me', '/api/barns', '/api/config'];
+  const today = farmToday();
+  const urls: string[] = ['/api/auth/me', '/api/barns', '/api/config', `/api/config?asOf=${encodeURIComponent(today)}`];
   if (perfil === 'administrador') {
-    urls.push('/api/admin/users', '/api/admin/barns', '/api/admin/history');
+    urls.push('/api/admin/users', '/api/admin/barns', '/api/admin/history', '/api/admin/audit?limit=100');
   }
   if (barnIds.length > 0) {
     urls.push(
       '/api/data/resumen',
+      '/api/finance/barns',
       '/api/animals?availability=active&limit=50&offset=0',
-      '/api/inventory',
-      '/api/reproduction/cycles',
-      '/api/reproduction/sires',
       '/api/animal-parents',
-      '/api/alerts',
-      '/api/health',
-      '/api/vaccines',
-      '/api/feed',
-      '/api/finance',
+      `/api/inventory?asOf=${encodeURIComponent(today)}`,
+      '/api/reproduction/cycles?status=pending',
+      '/api/reproduction/litters/targets',
+      '/api/reproduction/sires',
+      '/api/alerts?',
+      '/api/notifications',
+      '/api/feed/warehouses',
+      `/api/feed/inventory?asOf=${encodeURIComponent(today)}`,
+      '/api/feed/movements?limit=100',
+      `/api/feed/projection?asOf=${encodeURIComponent(today)}`,
+      `/api/feed/plans?from=${encodeURIComponent(today)}&to=${encodeURIComponent(today)}`,
+      '/api/health/events?',
+      `/api/health/withdrawals?asOf=${encodeURIComponent(today)}`,
+      `/api/health/upcoming?asOf=${encodeURIComponent(today)}`,
+      '/api/vaccines/rules',
+      '/api/vaccines/schedules?',
+      '/api/reports/catalog',
+      '/api/reports/definitions',
     );
+    if (perfil === 'administrador') {
+      urls.push('/api/alerts/rules');
+    }
   }
   for (const path of urls) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
@@ -542,11 +579,17 @@ export function installOfflineSupport(): void {
 
     // GET requests: Network-first with timeout + automatic IndexedDB fallback
     if (method === 'GET' && !url.pathname.endsWith('/backup')) {
+      const barnScope = /^\/api\/(auth|admin|config|barns)(\/|$)/.test(url.pathname)
+        ? ''
+        : (headers.get('X-Barn-Ids') ?? getSelectedBarnIds().join(','));
       const cacheKey = buildCacheKey(url, headers.get('X-Barn-Ids'));
+      const fallbackMatcher = !url.searchParams.get('search') && !url.searchParams.get('q')
+        ? { pathname: url.pathname, barnScope }
+        : undefined;
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       if (isOffline) {
-        const cached = await readCacheGet(cacheKey);
+        const cached = await readCacheGet(cacheKey, fallbackMatcher);
         if (cached) {
           updateSnapshot({ online: false, usingCachedData: true, lastCachedAt: cached.cachedAt });
           return cachedResponse(cached);
@@ -572,7 +615,7 @@ export function installOfflineSupport(): void {
         return response;
       } catch (err) {
         if (isNetworkFailure(err)) {
-          const cached = await readCacheGet(cacheKey);
+          const cached = await readCacheGet(cacheKey, fallbackMatcher);
           if (cached) {
             updateSnapshot({ usingCachedData: true, lastCachedAt: cached.cachedAt });
             return cachedResponse(cached);

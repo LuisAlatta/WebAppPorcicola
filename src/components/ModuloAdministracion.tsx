@@ -211,10 +211,10 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
         fetch('/api/admin/users'),
         fetch('/api/admin/barns'),
         fetch('/api/admin/history'),
-        fetch('/api/admin/audit?limit=100'),
+        fetch('/api/admin/audit?limit=100').catch(() => null),
       ]);
 
-      if (uRes.status === 403 || bRes.status === 403 || aRes.status === 403) {
+      if (uRes.status === 403 || bRes.status === 403 || aRes?.status === 403) {
         setErrorMsg('Acceso denegado: solo el Administrador tiene acceso a este módulo (ACC-06, ADM-01).');
         setLoading(false);
         return;
@@ -227,7 +227,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
         setUsers(uData.users || []);
         setBarns(bData.barns || []);
         setHistory(hData.history || []);
-        if (aRes.ok) {
+        if (aRes?.ok) {
           const aData = await aRes.json() as { audit: AuditItem[] };
           setAuditLog(aData.audit || []);
         }
@@ -256,12 +256,12 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
           fetch('/api/admin/users'),
           fetch('/api/admin/barns'),
           fetch('/api/admin/history'),
-          fetch('/api/admin/audit?limit=100'),
+          fetch('/api/admin/audit?limit=100').catch(() => null),
         ]);
 
         if (!isMounted) return;
 
-        if (uRes.status === 403 || bRes.status === 403 || aRes.status === 403) {
+        if (uRes.status === 403 || bRes.status === 403 || aRes?.status === 403) {
           setErrorMsg('Acceso denegado: solo el Administrador tiene acceso a este módulo (ACC-06, ADM-01).');
           setLoading(false);
           return;
@@ -274,7 +274,7 @@ export function ModuloAdministracion({ perfil, onNavigate, barnsOnly = false }: 
           setUsers(uData.users || []);
           setBarns(bData.barns || []);
           setHistory(hData.history || []);
-          if (aRes.ok) {
+          if (aRes?.ok) {
             const aData = await aRes.json() as { audit: AuditItem[] };
             setAuditLog(aData.audit || []);
           }
